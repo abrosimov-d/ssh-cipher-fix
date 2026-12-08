@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH: неверный алгоритм -&gt; верная строка подключения</title>
+<style>
+  :root{--bg:#0f141a;--panel:#161d26;--border:#26313f;--text:#dbe4ee;--muted:#8ea0b3;--accent:#4da3ff;--ok:#37c08a;--warn:#e6a23c}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+  .wrap{max-width:880px;margin:0 auto;padding:22px 16px 60px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin:0 0 18px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:16px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 10px}
+  label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+  input[type=text],textarea{width:100%;background:#0c1117;border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:Consolas,Monaco,monospace;font-size:13px;padding:9px 10px;resize:vertical}
+  textarea{min-height:120px}
+  input[type=text]:focus,textarea:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  button{cursor:pointer;border:1px solid var(--border);background:#1d2733;color:var(--text);border-radius:6px;padding:8px 14px;font-size:13px}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#0b1219;font-weight:600}
+  .chip{font-size:12px;color:var(--muted)}
+  .out{font-family:Consolas,Monaco,monospace;font-size:13px;white-space:pre-wrap;word-break:break-all}
+  .ok{color:var(--ok);font-weight:600}
+  .warn{color:var(--warn)}
+  table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
+  td,th{padding:5px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+  th{color:var(--muted)}
+  td code{font-family:Consolas,Monaco,monospace}
+  .hint{color:var(--muted);font-size:12px;margin-top:6px}
+  .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;margin-right:6px}
+  .b-cipher{background:#3b2f5c;color:#c99bff}.b-kex{background:#2f5c4a;color:#7fe0b0}.b-mac{background:#5c4a2f;color:#ffd37f}.b-hk{background:#5c3a2f;color:#ffa07f}
+  .empty{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SSH: из ошибки «неверный алгоритм» — верная строка подключения</h1>
+  <p class="sub">Вставьте строку ошибки клиента OpenSSH (с «no matching ... found»). Инструмент разберёт, чего не хватило (cipher / key exchange / mac / host key), подставит предложенные сервером алгоритмы и соберёт корректную команду <code>ssh -o ...</code>.</p>
+
+  <div class="card">
+    <h2>1. Строка ошибки</h2>
+    <textarea id="err" placeholder="Unable to negotiate with 192.168.1.50 port 22: no matching cipher found. Their offer: aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc"></textarea>
+    <div class="hint">Поддерживаются: <code>no matching cipher found</code> · <code>no matching key exchange method found</code> · <code>no matching mac found</code> · <code>no matching host key type found</code>. Если списка «Their offer:» нет — подставится безопасный набор устаревших алгоритмов (см. флажок).</div>
+  </div>
+
+  <div class="card">
+    <h2>2. Целевой хост (если не извлёкся из ошибки)</h2>
+    <label>user@host [ -p port ]</label>
+    <input type="text" id="target" placeholder="root@192.168.1.50">
+    <div class="row">
+      <button class="primary" id="go">Собрать строку подключения</button>
+      <button id="live">Live-разбор: вкл</button>
+      <button id="copy">Копировать</button>
+      <button id="clear">Очистить</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Разбор ошибки</h2>
+    <div id="parsed" class="out empty">Пока пусто — вставьте строку ошибки и нажмите «Собрать».</div>
+    <div id="badges"></div>
+  </div>
+
+  <div class="card">
+    <h2>4. Готовая команда</h2>
+    <div id="cmd" class="out empty">—</div>
+    <div class="hint">Алгоритм соответствия: cipher → <code>Ciphers</code> · key exchange → <code>KexAlgorithms</code> · mac → <code>MACs</code> · host key → <code>HostKeyAlgorithms</code>. Используется именно то, что сервер сам перечислил в «Their offer».</div>
+  </div>
+
+  <div class="card">
+    <h2>5. Справочник: категория → опция ssh</h2>
+    <table>
+      <tr><th>Текст ошибки</th><th>Категория</th><th>Опция OpenSSH</th></tr>
+      <tr><td><code>no matching cipher found</code></td><td><span class="badge b-cipher">cipher</span></td><td><code>-o Ciphers=...</code></td></tr>
+      <tr><td><code>no matching key exchange method found</code></td><td><span class="badge b-kex">kex</span></td><td><code>-o KexAlgorithms=...</code></td></tr>
+      <tr><td><code>no matching mac found</code></td><td><span class="badge b-mac">mac</span></td><td><code>-o MACs=...</code></td></tr>
+      <tr><td><code>no matching host key type found</code></td><td><span class="badge b-hk">host key</span></td><td><code>-o HostKeyAlgorithms=...</code></td></tr>
+    </table>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var errEl=document.getElementById("err");
+  var targetEl=document.getElementById("target");
+  var parsedEl=document.getElementById("parsed");
+  var badgesEl=document.getElementById("badges");
+  var cmdEl=document.getElementById("cmd");
+  var liveOn=true;
+
+  // fallback-наборы, когда в ошибке нет «Their offer: ...»
+  var FALLBACK={
+    cipher:"aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc",
+    kex:"diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
+    mac:"hmac-sha1,hmac-md5",
+    hk:"ssh-rsa,ssh-dss"
+  };
+  var CAT=[
+    {key:"cipher",rx:new RegExp("no matching cipher found","i"),opt:"Ciphers",cls:"b-cipher",name:"cipher (шифрование)"},
+    {key:"kex",rx:new RegExp("no matching key exchange method found","i"),opt:"KexAlgorithms",cls:"b-kex",name:"key exchange (обмен ключами)"},
+    {key:"mac",rx:new RegExp("no matching mac found","i"),opt:"MACs",cls:"b-mac",name:"mac (имитовставка)"},
+    {key:"hk",rx:new RegExp("no matching host key type found","i"),opt:"HostKeyAlgorithms",cls:"b-hk",name:"host key (тип ключа сервера)"}
+  ];
+  var OFFER_RX=/Their offer:\s*([A-Za-z0-9@=_\-,\/.]+)/i;
+  var NEG_RX=/Unable to negotiate with\s+(\S+)\s+port\s+(\d+)/i;
+
+  function parse(text){
+    var res={host:"",port:"",items:[]};
+    var m=NEG_RX.exec(text);
+    if(m){res.host=m[1];res.port=m[2];}
+    CAT.forEach(function(c){
+      if(c.rx.test(text)){
+        var offer=OFFER_RX.exec(text);
+        var hasOffer=!!(offer&&offer[1]);
+        var list=hasOffer?offer[1]:FALLBACK[c.key];
+        res.items.push({key:c.key,opt:c.opt,name:c.name,cls:c.cls,list:list,fallback:!hasOffer});
+      }
+    });
+    return res;
+  }
+
+  function parsedToTarget(p){
+    if(p.host){
+      var tgt=p.host+(p.port&&p.port!=="22"?" -p "+p.port:"");
+      return tgt;
+    }
+    return "";
+  }
+
+  function build(p){
+    var lines=[];
+    var b=[];
+    if(!p||!p.items.length){
+      parsedEl.innerHTML='<span class="empty">В ошибке не распознана ни одна категория «no matching ... found». Проверьте текст.</span>';
+      badgesEl.innerHTML="";
+      cmdEl.innerHTML='<span class="empty">—</span>';
+      return;
+    }
+    p.items.forEach(function(it){
+      b.push('<span class="badge '+it.cls+'">'+it.key+'</span>');
+      var src=it.fallback?'<span class="warn">(в ошибке не было «Their offer:», взят безопасный набор)</span>':'<span class="ok">(из «Their offer:» сервера)</span>';
+      lines.push('<tr><td><code>'+it.opt+'</code></td><td>'+it.name+'</td><td><code>'+it.list+'</code></td><td>'+src+'</td></tr>');
+    });
+    badgesEl.innerHTML=b.join(" ");
+    parsedEl.innerHTML='<table><tr><th>Опция</th><th>Категория</th><th>Алгоритмы</th><th>Источник</th></tr>'+lines.join("")+'</table>';
+
+    var tgt=targetEl.value.trim();
+    if(!tgt){ tgt=parsedToTarget(p); }
+    var ssh="ssh";
+    if(tgt){ ssh+=" "+tgt; }
+    p.items.forEach(function(it){ ssh+=" -o "+it.opt+"="+it.list; });
+    cmdEl.innerHTML=(tgt?'<div style="margin-bottom:6px"><span class="chip">цель: </span><code>'+tgt+'</code></div>':"")+'<span class="ok">'+esc(ssh)+'</span>';
+  }
+
+  function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+
+  function run(){
+    var text=errEl.value.trim();
+    if(!text){parsedEl.innerHTML='<span class="empty">Вставьте строку ошибки.</span>';badgesEl.innerHTML="";cmdEl.innerHTML='<span class="empty">—</span>';return;}
+    build(parse(text));
+  }
+
+  document.getElementById("go").addEventListener("click",run);
+  // авто-заполнение цели из ошибки, когда поле пусто
+  errEl.addEventListener("input",function(){
+    var p=parse(errEl.value.trim());
+    var t=targetEl.value.trim();
+    if(!t&&p.host){targetEl.value=parsedToTarget(p);}
+    if(liveOn) run();
+  });
+  document.getElementById("live").addEventListener("click",function(){
+    liveOn=!liveOn;
+    this.textContent="Live-разбор: "+(liveOn?"вкл":"выкл");
+    if(liveOn) run();
+  });
+  document.getElementById("copy").addEventListener("click",function(){
+    var text=cmdEl.textContent;
+    if(text&&text!=="—"){
+      navigator.clipboard.writeText(text).then(function(){this.textContent="Скопировано ✓";var t=this;setTimeout(function(){t.textContent="Копировать";},1400);}.bind(this));
+    }
+  });
+  document.getElementById("clear").addEventListener("click",function(){
+    errEl.value="";targetEl.value="";parsedEl.innerHTML='<span class="empty">Пока пусто.</span>';badgesEl.innerHTML="";cmdEl.innerHTML='<span class="empty">—</span>';
+  });
+  run();
+})();
+</script>
+</body>
+</html>
